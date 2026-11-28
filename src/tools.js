@@ -1000,7 +1000,19 @@ async function callSendImage(ctx, exec, fileRef, config) {
       signal: exec.signal ?? AbortSignal.timeout(30_000),
     })
   } catch (error) {
-    return { ok: false, reason: `发图调用失败：${error?.message ?? error}` }
+    // 2026-11-29：DSH 的 tools.execute 会把内部错误包成 ToolBatchExecutionError，
+    // 真正的失败原因在 error.cause 里。只显示外层会让真机永远看到「Tool batch execution failed」。
+    const cause = error?.cause
+    const causeText = cause instanceof Error
+      ? `${cause.name}: ${cause.message}`
+      : (cause === undefined || cause === null ? '' : String(cause))
+    try { console.error('[dsh-qq-sticker] 发图失败：', error?.message ?? error, '｜cause:', causeText || cause) } catch { /* 忽略 */ }
+    return {
+      ok: false,
+      reason: causeText === ''
+        ? `发图调用失败：${error?.message ?? error}`
+        : `发图调用失败：${causeText}`,
+    }
   }
   if (result?.isError === true) {
     const message = result?.error?.message
