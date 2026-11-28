@@ -992,13 +992,23 @@ async function callSendImage(ctx, exec, fileRef, config) {
   const subType = config?.send?.sendAsSticker === false ? 0 : (config?.send?.subType === 0 ? 0 : 1)
   let result
   try {
-    result = await tools.execute({
-      callId: `sticker-send-${Date.now().toString(36)}`,
-      name: 'qq_send_image',
-      arguments: { file: fileRef, subType },
+    // 2026-11-29 根因修复：DSH 的 tools.execute 接受的是**批量输入**
+    //   { calls: [{ type:'tool-call', id, name, arguments: JSON 字符串 }], agent, signal }
+    // 以前传的是单个 { callId, name, arguments:对象 }，calls 为 undefined →
+    // 内部 calls.map 抛 TypeError，被包成 ToolBatchExecutionError，
+    // 真机表现就是「发图调用失败：Tool batch execution failed」。表情包因此从来没发出去过。
+    const batch = await tools.execute({
+      calls: [{
+        type: 'tool-call',
+        id: `sticker-send-${Date.now().toString(36)}`,
+        name: 'qq_send_image',
+        arguments: JSON.stringify({ file: fileRef, subType }),
+      }],
       agent,
       signal: exec.signal ?? AbortSignal.timeout(30_000),
     })
+    result = Array.isArray(batch?.results) ? batch.results[0] : undefined
+    if (result === undefined) return { ok: false, reason: '发图没有返回结果（工具批处理无 output）' }
   } catch (error) {
     // 2026-11-29：DSH 的 tools.execute 会把内部错误包成 ToolBatchExecutionError，
     // 真正的失败原因在 error.cause 里。只显示外层会让真机永远看到「Tool batch execution failed」。
@@ -1014,9 +1024,9 @@ async function callSendImage(ctx, exec, fileRef, config) {
         : `发图调用失败：${causeText}`,
     }
   }
-  if (result?.isError === true) {
+  if (result?.isError === true || result?.error !== undefined) {
     const message = result?.error?.message
-      ?? (Array.isArray(result?.content) ? result.content.filter((block) => block.type === 'text').map((block) => block.text).join(' ') : '')
+      ?? (Array.isArray(result?.content) ? result.content.filter((block) => block?.type === 'text').map((block) => block?.text ?? '').join(' ') : '')
       ?? '未知原因'
     return { ok: false, reason: `图没有发出去：${message}` }
   }
